@@ -4,6 +4,12 @@ An Android client for the videos and shows you keep. A transcript is the work. A
 
 Open the side menu. Home is the selected service. Podcasts and RSS take a pasted feed. A podcast plays in the app. An RSS row opens the link, and a long-press shares it to a chat. Share on either panel writes one note of every feed. Sharing that note back into CuePipe follows them again. The shelf keeps what you have already opened. Paste a watch URL from the search field for a site the extractor knows, or for BitChute, Bilibili, Niconico, Rumble, Kick, Odysee, FOSDEM, the Internet Archive, TED, NASA+, or Red Bull TV. Niconico's stream is refused from outside Japan. Rumble and Red Bull homes do not list videos from this network. Paste a link for those.
 
+<p>
+<img src="docs/menu.png" width="220" alt="Side menu with Home, RSS, Podcasts, and Library">
+<img src="docs/player.png" width="220" alt="A talk playing, with the current transcript line marked">
+<img src="docs/library.png" width="220" alt="Library rows grouped under each channel">
+</p>
+
 NewPipeExtractor supplies streams, caption tracks, channels, and playlists for every service it knows: YouTube, SoundCloud, PeerTube, Bandcamp, and media.ccc.de. ExoPlayer plays. A site that only a PipePipe fork extracts is outside this extractor. The shelf, the reader, the capture queue, and the index are this program. The extractor is GPL-3, so CuePipe is GPL-3.
 
 ## Shelf

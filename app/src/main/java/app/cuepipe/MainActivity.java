@@ -3699,6 +3699,10 @@ public final class MainActivity extends AppCompatActivity {
         player.seekTo(t0);
         player.play();
         fitAudio(audio);
+        if ("Opening".contentEquals(status.getText())) {
+            int n = tracks.size();
+            status.setText(n == 0 ? "" : n + " caption track" + (n == 1 ? "" : "s"));
+        }
     }
 
     /** An audio file does not need the tall black picture. */
