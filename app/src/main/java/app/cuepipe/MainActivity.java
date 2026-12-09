@@ -143,6 +143,8 @@ public final class MainActivity extends AppCompatActivity {
     private boolean sharedOpen;
     /** Enclosure URL to the feed it came from. */
     private final Map<String, String> feedOf = new HashMap<>();
+    /** The open file is audio, so the picture controls stay hidden. */
+    private boolean audioMode;
     private final Runnable playTick = new Runnable() {
         @Override
         public void run() {
@@ -216,6 +218,35 @@ public final class MainActivity extends AppCompatActivity {
         });
         findViewById(R.id.play_line).setVisibility(
                 playerView.isControllerFullyVisible() ? View.GONE : View.VISIBLE);
+        findViewById(R.id.play_line).setOnTouchListener((v, event) -> {
+            if (!audioMode || player == null) {
+                return false;
+            }
+            int action = event.getAction();
+            if (action != android.view.MotionEvent.ACTION_DOWN
+                    && action != android.view.MotionEvent.ACTION_MOVE
+                    && action != android.view.MotionEvent.ACTION_UP) {
+                return false;
+            }
+            long duration = player.getDuration();
+            if (duration > 0 && duration != androidx.media3.common.C.TIME_UNSET) {
+                float x = Math.max(0f, Math.min(event.getX(), v.getWidth()));
+                player.seekTo((long) (x / Math.max(v.getWidth(), 1) * duration));
+                paintLine();
+            }
+            return true;
+        });
+        findViewById(R.id.audio_clock).setOnClickListener(v -> {
+            if (player == null) {
+                return;
+            }
+            if (player.isPlaying()) {
+                player.pause();
+            } else {
+                player.play();
+            }
+            paintLine();
+        });
         burn = findViewById(R.id.burn);
         onScreen = findViewById(R.id.on_screen);
         onScreen.setOnCheckedChangeListener((button, checked) -> {
@@ -229,6 +260,13 @@ public final class MainActivity extends AppCompatActivity {
                 playTick.run();
                 if (!isPlaying) {
                     rememberPlace();
+                }
+            }
+
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                if (state == Player.STATE_ENDED) {
+                    playNextEpisode();
                 }
             }
 
@@ -424,7 +462,11 @@ public final class MainActivity extends AppCompatActivity {
             if (position >= 0 && position < exploreRows.size()) {
                 Browse.Found item = exploreRows.get(position);
                 if ("link".equals(item.kind)) {
-                    shareText(item.name, item.name + "\n" + item.url);
+                    String card = item.name;
+                    if (!item.meta.isEmpty()) {
+                        card = card + "\n" + item.meta;
+                    }
+                    shareText(item.name, card + "\n" + item.url);
                     return true;
                 }
                 if ("episode".equals(item.kind)) {
@@ -901,7 +943,8 @@ public final class MainActivity extends AppCompatActivity {
             String shown = titled.isEmpty() ? "RSS" : titled;
             List<Browse.Found> rows = new ArrayList<>();
             for (Cast.Post post : posts) {
-                rows.add(new Browse.Found("link", post.title, post.url, shown));
+                String line = post.snippet.isEmpty() ? shown : post.snippet;
+                rows.add(new Browse.Found("link", post.title, post.url, line));
             }
             Shelf.follow(db, "RSS", url, shown, true);
             runOnUiThread(() -> {
@@ -933,14 +976,41 @@ public final class MainActivity extends AppCompatActivity {
         showTab(0);
     }
 
-    private void openEpisode(String audio) {
-        Cast.Episode episode = null;
+    private Cast.Episode episodeNamed(String audio) {
         for (Cast.Episode candidate : episodes) {
             if (audio.equals(candidate.audio)) {
-                episode = candidate;
+                return candidate;
+            }
+        }
+        for (Cast.Episode candidate : feedEpisodes) {
+            if (audio.equals(candidate.audio)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /** The next episode in the open show. A video that is not in that list stays put. */
+    private void playNextEpisode() {
+        if (playUrl == null || playUrl.isEmpty()) {
+            return;
+        }
+        List<Cast.Episode> list = feedEpisodes.isEmpty() ? episodes : feedEpisodes;
+        int at = -1;
+        for (int i = 0; i < list.size(); i++) {
+            if (playUrl.equals(list.get(i).audio)) {
+                at = i;
                 break;
             }
         }
+        if (at < 0 || at + 1 >= list.size()) {
+            return;
+        }
+        openEpisode(list.get(at + 1).audio);
+    }
+
+    private void openEpisode(String audio) {
+        Cast.Episode episode = episodeNamed(audio);
         if (episode == null) {
             status.setText("That episode is gone");
             return;
@@ -971,6 +1041,12 @@ public final class MainActivity extends AppCompatActivity {
                         // One missing caption file does not drop the episode.
                     }
                 }
+                if (incoming.isEmpty() && !chosen.notes.isEmpty()) {
+                    Cues.Transcript notes = Cues.parse(chosen.notes, "txt", false);
+                    if (!notes.spans.isEmpty()) {
+                        incoming.add(new Shelf.TrackIn("und", "manual", "notes", notes));
+                    }
+                }
                 if (!chosen.chapters.isEmpty()) {
                     try {
                         Cues.Transcript chapters = Cues.parse(fetchText(chosen.chapters), "json", false);
@@ -994,13 +1070,16 @@ public final class MainActivity extends AppCompatActivity {
                         chosen.audio, chosen.title, chosen.page, chosen.audio, incoming);
                 Shelf.Video video = Shelf.video(db, id);
                 boolean bare = incoming.isEmpty();
+                boolean notesOnly = incoming.size() == 1 && "notes".equals(incoming.get(0).label);
                 runOnUiThread(() -> {
                     if (videoId != id) {
                         show(video, false);
                     }
-                    play(chosen.audio, 0);
+                    play(chosen.audio, 0, true);
                     if (bare) {
                         status.setText("No transcript. Keep, then Recognize.");
+                    } else if (notesOnly) {
+                        status.setText("Show notes. Keep, then Recognize.");
                     }
                 });
             } catch (Exception e) {
@@ -3428,6 +3507,9 @@ public final class MainActivity extends AppCompatActivity {
                         && http.dataSpec.uri.getHost() != null) {
                     host = " " + http.dataSpec.uri.getHost();
                 }
+                if (http.responseCode == 403 && host.contains("nicovideo")) {
+                    return "This stream is refused from outside Japan";
+                }
                 return "HTTP " + http.responseCode + host;
             }
             cause = cause.getCause();
@@ -3448,6 +3530,22 @@ public final class MainActivity extends AppCompatActivity {
         String local = Shelf.prefer(Shelf.localPath(db, videoId), "");
         if (!local.isEmpty()) {
             play(local, t0);
+            return;
+        }
+        Shelf.Video stored = Shelf.video(db, videoId);
+        if (stored != null && "Podcast".equals(stored.service)
+                && playUrl != null && !playUrl.isEmpty()) {
+            play(playUrl, t0, true);
+            if (tracks.isEmpty()) {
+                status.setText("No transcript. Keep, then Recognize.");
+                String feed = Shelf.channelUrl(db, videoId);
+                if (looksLikeFeed(feed)) {
+                    long id = videoId;
+                    String audio = playUrl;
+                    String page = pageUrl == null ? "" : pageUrl;
+                    io.execute(() -> fillNotes(id, feed, audio, page));
+                }
+            }
             return;
         }
         if (pageUrl == null || pageUrl.isEmpty()) {
@@ -3530,6 +3628,31 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
+    /** A saved episode with no track. The feed stored on the channel supplies the notes. */
+    private void fillNotes(long id, String feed, String audio, String page) {
+        try {
+            String notes = Cast.notesFor(Cast.parse(fetchText(feed)), audio, page);
+            if (notes.isEmpty()) {
+                return;
+            }
+            Cues.Transcript transcript = Cues.parse(notes, "txt", false);
+            if (transcript.spans.isEmpty()) {
+                return;
+            }
+            Shelf.addTrack(db, id, new Shelf.TrackIn("und", "manual", "notes", transcript));
+            runOnUiThread(() -> {
+                if (videoId != id) {
+                    return;
+                }
+                tracks = Shelf.readTracks(db, id);
+                render();
+                status.setText("Show notes. Keep, then Recognize.");
+            });
+        } catch (Exception ignored) {
+            // The episode keeps playing. The status already says there is no transcript.
+        }
+    }
+
     /** Writes the playhead when it has moved, and clears it near the end. */
     private void rememberPlace() {
         if (videoId <= 0 || player.getMediaItemCount() == 0) {
@@ -3558,6 +3681,10 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void play(String url, int t0) {
+        play(url, t0, audioFile(url));
+    }
+
+    private void play(String url, int t0, boolean audio) {
         playUrl = url;
         android.net.Uri uri = url.startsWith("/")
                 ? android.net.Uri.fromFile(new java.io.File(url))
@@ -3571,7 +3698,7 @@ public final class MainActivity extends AppCompatActivity {
         player.prepare();
         player.seekTo(t0);
         player.play();
-        fitAudio(audioFile(url));
+        fitAudio(audio);
     }
 
     /** An audio file does not need the tall black picture. */
@@ -3590,20 +3717,31 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void fitAudio(boolean audio) {
-        if (mini) {
-            return;
+        audioMode = audio;
+        if (!mini) {
+            android.widget.FrameLayout frame = findViewById(R.id.player_frame);
+            android.widget.LinearLayout.LayoutParams lp =
+                    (android.widget.LinearLayout.LayoutParams) frame.getLayoutParams();
+            lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = dp(audio ? 64 : 200);
+            frame.setLayoutParams(lp);
         }
-        android.widget.FrameLayout frame = findViewById(R.id.player_frame);
-        android.widget.LinearLayout.LayoutParams lp =
-                (android.widget.LinearLayout.LayoutParams) frame.getLayoutParams();
-        lp.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT;
-        lp.height = dp(audio ? 56 : 200);
-        frame.setLayoutParams(lp);
         PlayerView playerView = findViewById(R.id.player);
+        playerView.setUseController(!audio);
         playerView.setControllerShowTimeoutMs(audio ? 0 : 5000);
         if (audio) {
-            playerView.showController();
+            playerView.hideController();
         }
+        findViewById(R.id.audio_clock).setVisibility(audio ? View.VISIBLE : View.GONE);
+        android.widget.ProgressBar line = findViewById(R.id.play_line);
+        android.widget.FrameLayout.LayoutParams lineLp =
+                (android.widget.FrameLayout.LayoutParams) line.getLayoutParams();
+        lineLp.height = dp(audio ? 12 : 3);
+        line.setLayoutParams(lineLp);
+        if (audio) {
+            line.setVisibility(View.VISIBLE);
+        }
+        paintLine();
     }
 
     private void keep() {
@@ -4211,11 +4349,18 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         long duration = player.getDuration();
-        if (duration <= 0 || duration == androidx.media3.common.C.TIME_UNSET) {
+        boolean known = duration > 0 && duration != androidx.media3.common.C.TIME_UNSET;
+        if (!known) {
             line.setProgress(0);
-            return;
+        } else {
+            line.setProgress((int) (player.getCurrentPosition() * 1000 / duration));
         }
-        line.setProgress((int) (player.getCurrentPosition() * 1000 / duration));
+        if (audioMode) {
+            android.widget.TextView clock = findViewById(R.id.audio_clock);
+            int pos = (int) Math.max(player.getCurrentPosition(), 0);
+            clock.setText(stamp(pos) + " / " + (known ? stamp((int) duration) : "–")
+                    + (player.isPlaying() ? "    ·    Pause" : "    ·    Play"));
+        }
     }
 
     private void paintOnScreen() {

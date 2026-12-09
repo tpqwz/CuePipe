@@ -36,14 +36,16 @@ public final class Cast {
         public final String audio;
         public final List<Caption> captions;
         public final String chapters;
+        public final String notes;
 
         public Episode(String title, String page, String audio, List<Caption> captions,
-                       String chapters) {
+                       String chapters, String notes) {
             this.title = title == null ? "" : title;
             this.page = page == null ? "" : page;
             this.audio = audio == null ? "" : audio;
             this.captions = captions;
             this.chapters = chapters == null ? "" : chapters;
+            this.notes = notes == null ? "" : notes;
         }
     }
 
@@ -61,10 +63,12 @@ public final class Cast {
     public static final class Post {
         public final String title;
         public final String url;
+        public final String snippet;
 
-        public Post(String title, String url) {
+        public Post(String title, String url, String snippet) {
             this.title = title == null ? "" : title;
             this.url = url == null ? "" : url;
+            this.snippet = snippet == null ? "" : snippet;
         }
     }
 
@@ -107,7 +111,8 @@ public final class Cast {
                     break;
                 }
             }
-            episodes.add(new Episode(text(first(item, "title")), page, audio, captions, chapters));
+            episodes.add(new Episode(text(first(item, "title")), page, audio, captions, chapters,
+                    notesOf(item)));
         }
         return new Show(title, episodes);
     }
@@ -137,7 +142,7 @@ public final class Cast {
                 continue;
             }
             String title = text(first(item, "title"));
-            posts.add(new Post(title.isEmpty() ? url : title, url));
+            posts.add(new Post(title.isEmpty() ? url : title, url, clip(notesOf(item))));
         }
         return posts;
     }
@@ -224,6 +229,56 @@ public final class Cast {
         Element root = root(xml);
         Element channel = first(root, "channel");
         return channel == null ? root : channel;
+    }
+
+    /** Notes for the episode that matches the stored audio or page. */
+    public static String notesFor(Show show, String audio, String page) {
+        if (show == null || show.episodes == null) {
+            return "";
+        }
+        for (Episode episode : show.episodes) {
+            if (episode.notes.isEmpty()) {
+                continue;
+            }
+            if (audio != null && !audio.isEmpty() && audio.equals(episode.audio)) {
+                return episode.notes;
+            }
+            if (page != null && !page.isEmpty()
+                    && (page.equals(episode.page) || page.equals(episode.audio))) {
+                return episode.notes;
+            }
+        }
+        return "";
+    }
+
+    /** Show notes with the tags removed. A long page is cut at 12000 characters. */
+    private static String notesOf(Element item) {
+        String raw = text(first(item, "encoded"));
+        if (raw.isEmpty()) {
+            raw = text(first(item, "description"));
+        }
+        if (raw.isEmpty()) {
+            raw = text(first(item, "summary"));
+        }
+        String plain = raw.replaceAll("<[^>]+>", " ")
+                .replace("&nbsp;", " ")
+                .replace("&amp;", "&")
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (plain.length() > 12000) {
+            plain = plain.substring(0, 12000);
+        }
+        return plain;
+    }
+
+    /** One line under an RSS title. */
+    private static String clip(String text) {
+        if (text.length() <= 140) {
+            return text;
+        }
+        return text.substring(0, 140).trim() + "…";
     }
 
     private static String linkOf(Element item) {
